@@ -145,6 +145,26 @@ describe('human-in-the-loop gate', () => {
     assert.match(text(await pending), /approved, but token revoked while waiting/);
   });
 
+  test('a token that expires naturally during the wait does not void the approval', async () => {
+    const { body } = await h.token('ops-agent', 'tool:infra/*');
+    const pending = h.call(body.access_token, 'infra__RebootHost', { host_id: 'web-2' });
+    const approval = await h.pendingApproval('RebootHost');
+    // The ops agent's tokens live 45 s, far less than a human may take to decide.
+    await h.db.query(`UPDATE access_tokens SET expires_at = now() - interval '1 second' WHERE agent_id = 'ops-agent'`);
+    await h.admin(`/approvals/${approval.id}`, 'POST', { decision: 'approve' });
+    assert.equal((await pending).body.result.structuredContent.status, 'rebooted');
+  });
+
+  test('a disabled agent is re-checked after approval', async () => {
+    const { body } = await h.token('ops-agent', 'tool:infra/*');
+    const pending = h.call(body.access_token, 'infra__RebootHost', { host_id: 'web-1' });
+    const approval = await h.pendingApproval('RebootHost');
+    await h.db.query(`UPDATE agents SET enabled = false WHERE id = 'ops-agent'`);
+    await h.admin(`/approvals/${approval.id}`, 'POST', { decision: 'approve' });
+    assert.match(text(await pending), /approved, but agent is disabled while waiting/);
+    await h.db.query(`UPDATE agents SET enabled = true WHERE id = 'ops-agent'`);
+  });
+
   test('SDK clients see progress notifications while the call waits', async () => {
     const { body } = await h.token('ops-agent', 'tool:infra/*');
     const transport = new StreamableHTTPClientTransport(new URL(`${h.base}/mcp`), {

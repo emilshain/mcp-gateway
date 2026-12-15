@@ -351,9 +351,10 @@ async function callTool(deps: GatewayDeps, ctx: CallCtx) {
     });
     if (outcome.outcome !== 'approved') return toolError(msg.id, `Gateway denied this call: approval ${outcome.outcome}${by}${note}`);
 
-    // Zero trust: the wait may have outlived the token, the agent or the kill switch. Check again.
+    // Zero trust: during the wait the token may have been revoked, the agent disabled or the
+    // kill switch thrown. Check again before anything reaches the upstream.
     try {
-      await deps.tokens.verify(ctx.bearer);
+      await deps.tokens.recheckAfterApproval(principal);
     } catch (err) {
       const reason = `approved, but ${(err as Error).message} while waiting`;
       await audit(deps.db, { ...base, ...where, approvalId, eventType: 'tool.denied', decision: 'deny', stage: 'token', reason });

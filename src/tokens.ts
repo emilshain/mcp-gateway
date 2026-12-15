@@ -140,6 +140,23 @@ export class TokenService {
     return { agentId, jti, scopes: row.scopes, expiresAt: row.expires_at, spendCapPerHour: row.spend_cap_per_hour };
   }
 
+  /**
+   * Re-check after a human approved a held call. Revocation and a disabled agent still void the
+   * call; natural expiry does not, because the token was valid when the call arrived and a human
+   * has since approved that exact call.
+   */
+  async recheckAfterApproval(principal: Principal): Promise<void> {
+    const { rows } = await this.db.query<{ revoked_at: Date | null; enabled: boolean }>(
+      `SELECT t.revoked_at, a.enabled FROM access_tokens t JOIN agents a ON a.id = t.agent_id
+        WHERE t.jti = $1 AND t.agent_id = $2`,
+      [principal.jti, principal.agentId],
+    );
+    const row = rows[0];
+    if (!row) throw new AuthError('token not recognised', 'invalid_token', principal.agentId, principal.jti);
+    if (row.revoked_at) throw new AuthError('token revoked', 'invalid_token', principal.agentId, principal.jti);
+    if (!row.enabled) throw new AuthError('agent is disabled', 'invalid_token', principal.agentId, principal.jti);
+  }
+
   async revoke(jti: string): Promise<boolean> {
     const r = await this.db.query('UPDATE access_tokens SET revoked_at = now() WHERE jti = $1 AND revoked_at IS NULL', [jti]);
     return (r.rowCount ?? 0) > 0;
