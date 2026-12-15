@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { handleAdmin, type AdminDeps } from './admin.js';
+import { pgErrorStatus } from './db.js';
 import { HttpError, SECURITY_HEADERS, send } from './http.js';
 import { handleMcp, handleToken } from './mcp.js';
 import { dashboardDir } from './paths.js';
@@ -19,10 +20,7 @@ export function createGatewayServer(deps: AdminDeps): Server {
     const url = new URL(req.url ?? '/', 'http://gateway.local');
     try {
       const origin = req.headers.origin;
-      const sameOrigin = origin === deps.config.publicUrl || origin === `http://${req.headers.host}`;
-      if (origin && !sameOrigin && !deps.config.allowedOrigins.includes(origin)) {
-        throw new HttpError(403, 'origin not allowed');
-      }
+      if (origin && !originAllowed(origin, deps, req.socket.localPort)) throw new HttpError(403, 'origin not allowed');
 
       if (url.pathname === '/healthz') return send(res, 200, { ok: true });
       if (url.pathname === '/mcp') return await handleMcp(deps, req, res);
@@ -52,10 +50,23 @@ export function createGatewayServer(deps: AdminDeps): Server {
     } catch (err) {
       if (res.headersSent) return void res.end();
       if (err instanceof HttpError) return send(res, err.status, { error: err.message }, err.headers);
+      const mapped = pgErrorStatus(err);
+      if (mapped) return send(res, mapped.status, { error: mapped.message });
       console.error('[gateway] unhandled error', err);
       send(res, 500, { error: 'internal error' });
     }
   });
+}
+
+/**
+ * Never derive the allowed origin from the Host header: after DNS rebinding the attacker
+ * controls both. Only the configured public URL, explicit allow-list entries and loopback
+ * literals on the port we're listening on are accepted.
+ */
+function originAllowed(origin: string, deps: AdminDeps, localPort: number | undefined): boolean {
+  if (origin === deps.config.publicUrl || deps.config.allowedOrigins.includes(origin)) return true;
+  if (!localPort) return false;
+  return [`http://localhost:${localPort}`, `http://127.0.0.1:${localPort}`, `http://[::1]:${localPort}`].includes(origin);
 }
 
 async function serveStatic(pathname: string, res: import('node:http').ServerResponse) {

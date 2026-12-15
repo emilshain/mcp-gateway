@@ -1,4 +1,4 @@
-import type { Db } from './db.js';
+import type { Db, Queryable } from './db.js';
 
 export type Decision = 'allow' | 'deny' | 'error' | 'info';
 
@@ -34,7 +34,7 @@ export function redact(value: unknown, depth = 0): unknown {
   return value;
 }
 
-export async function audit(db: Db, e: AuditEntry): Promise<void> {
+export async function audit(db: Queryable, e: AuditEntry): Promise<void> {
   await db.query(
     `INSERT INTO audit_log
        (request_id, event_type, decision, reason, client_id, token_jti, upstream_id, tool, params, latency_ms, source_ip, prev_hash, hash)

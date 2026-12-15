@@ -4,6 +4,26 @@ import pg from 'pg';
 import { migrationsDir } from './paths.js';
 
 export type Db = pg.Pool;
+/** Anything that can run a query: the pool or a checked-out client inside a transaction. */
+export type Queryable = pg.Pool | pg.PoolClient;
+
+/** Maps Postgres constraint/type errors caused by bad input to HTTP-friendly statuses. */
+export function pgErrorStatus(err: unknown): { status: number; message: string } | undefined {
+  const code = (err as { code?: string })?.code;
+  switch (code) {
+    case '23503':
+      return { status: 400, message: 'referenced record does not exist' };
+    case '23505':
+      return { status: 409, message: 'record already exists' };
+    case '23514':
+    case '22P02':
+    case '22003':
+    case '22007':
+      return { status: 400, message: 'invalid value' };
+    default:
+      return undefined;
+  }
+}
 
 export function createPool(databaseUrl: string): Db {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });

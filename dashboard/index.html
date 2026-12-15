@@ -2,8 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>MCP Gateway · Control</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>MCP Gateway: live control for agent tool calls</title>
+    <meta name="description" content="Watch every MCP tool call pass the gateway's token, scope, schema and policy checks, and revoke, block or lock down in one click." />
+    <meta name="theme-color" content="#0a0d12" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link
       rel="stylesheet"
@@ -12,80 +15,91 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <a class="skip-link" href="#stage">Skip to the gateway map</a>
+
     <div id="login" class="login hidden">
       <form id="login-form" class="login-card">
-        <div class="brand"><span class="brand-mark"></span>MCP Gateway</div>
-        <p>Enter the admin token to open the control plane. It is kept in this tab's session storage only.</p>
-        <input id="login-token" type="password" autocomplete="off" placeholder="ADMIN_TOKEN" required />
-        <button type="submit" class="btn primary">Connect</button>
-        <p id="login-error" class="error"></p>
+        <p class="brand"><span class="mark" aria-hidden="true"></span>MCP Gateway</p>
+        <p>Paste the admin token to open the control dashboard. It stays in this browser tab and is cleared when you sign out.</p>
+        <label class="field">Admin token
+          <input id="login-token" type="password" autocomplete="off" spellcheck="false" required />
+        </label>
+        <button type="submit" class="btn btn--primary">Open dashboard</button>
+        <p id="login-error" class="error" role="alert"></p>
       </form>
     </div>
 
     <header class="topbar">
-      <div class="brand"><span class="brand-mark"></span>MCP Gateway <span class="muted">zero-trust control plane</span></div>
-      <div class="metrics">
-        <div class="metric"><span id="m-allow">0</span><label>allowed / min</label></div>
-        <div class="metric deny"><span id="m-deny">0</span><label>denied / min</label></div>
-        <div class="metric warn"><span id="m-error">0</span><label>errors / min</label></div>
-        <div class="metric"><span id="m-tokens">0</span><label>live tokens</label></div>
+      <div class="brand-row">
+        <p class="brand"><span class="mark" aria-hidden="true"></span>MCP Gateway</p>
+        <span id="conn" class="status status--off" role="status">Offline</span>
       </div>
+      <dl class="metrics" aria-label="Traffic in the last minute">
+        <div class="metric"><dt>Allowed per minute</dt><dd id="m-allow">0</dd></div>
+        <div class="metric metric--deny"><dt>Denied per minute</dt><dd id="m-deny">0</dd></div>
+        <div class="metric metric--warn"><dt>Errors per minute</dt><dd id="m-error">0</dd></div>
+        <div class="metric metric--info"><dt>Live tokens</dt><dd id="m-tokens">0</dd></div>
+      </dl>
       <div class="actions">
-        <span id="conn" class="pill off">offline</span>
-        <button id="verify" class="btn ghost" title="Recompute the audit hash chain">Verify audit chain</button>
-        <button id="lockdown" class="btn danger">Engage lockdown</button>
-        <button id="logout" class="btn ghost" title="Forget admin token">⎋</button>
+        <button id="pause" class="btn btn--secondary" aria-pressed="false">Pause live view</button>
+        <button id="verify" class="btn btn--secondary">Verify audit log</button>
+        <button id="lockdown" class="btn btn--danger">Lock down gateway</button>
+        <button id="logout" class="btn btn--quiet">Sign out</button>
       </div>
     </header>
 
     <main class="layout">
-      <section class="stage" id="stage">
+      <h1 class="sr-only">MCP Gateway control dashboard</h1>
+      <section class="stage" id="stage" tabindex="-1" aria-label="Gateway map">
         <svg id="wires" class="wires" aria-hidden="true">
           <defs>
             <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-              <feGaussianBlur stdDeviation="3" result="b" />
+              <feGaussianBlur stdDeviation="2.5" result="b" />
               <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
             </filter>
           </defs>
           <g id="wire-layer"></g>
           <g id="pulse-layer"></g>
         </svg>
-        <div class="column" id="col-clients"><h2>Clients</h2><div class="nodes" id="clients"></div></div>
-        <div class="column center" id="col-gateway">
-          <div class="node gateway" id="gateway" data-select="gateway">
+        <div class="column" id="col-clients"><h2 class="col-title">Clients</h2><div class="nodes" id="clients"></div></div>
+        <div class="column column--center" id="col-gateway">
+          <h2 class="col-title">Gateway</h2>
+          <div class="node gateway" id="gateway" data-select="gateway" role="button" tabindex="0" aria-label="Gateway: show policies">
             <div class="port in" id="gw-in"></div>
             <div class="port out" id="gw-out"></div>
-            <div class="gw-title">Gateway</div>
-            <div class="gw-sub" id="gw-sub">default deny</div>
-            <ol class="pipeline">
+            <p class="gw-title">Policy checks</p>
+            <p class="gw-sub" id="gw-sub">Default deny. Every call re-checked.</p>
+            <ol class="pipeline" aria-label="Checks in order">
               <li data-stage="auth">Token</li>
               <li data-stage="scope">Scope</li>
               <li data-stage="schema">Schema</li>
               <li data-stage="policy">Policy</li>
               <li data-stage="audit">Audit</li>
             </ol>
-            <div class="gw-foot" id="gw-foot"></div>
+            <p class="gw-foot" id="gw-foot"></p>
           </div>
         </div>
-        <div class="column" id="col-upstreams"><h2>Upstream MCP servers</h2><div class="nodes" id="upstreams"></div></div>
+        <div class="column" id="col-upstreams"><h2 class="col-title">Upstream servers</h2><div class="nodes" id="upstreams"></div></div>
       </section>
 
-      <aside class="inspector" id="inspector"></aside>
+      <aside class="inspector" id="inspector" aria-label="Details"></aside>
 
-      <section class="feed">
+      <section class="feed" aria-labelledby="feed-title">
         <div class="feed-head">
-          <h2>Live audit log</h2>
-          <div class="filters">
-            <label><input type="checkbox" id="f-allow" checked /> allow</label>
-            <label><input type="checkbox" id="f-deny" checked /> deny</label>
-            <label><input type="checkbox" id="f-info" checked /> info</label>
-          </div>
+          <h2 id="feed-title">Audit log</h2>
+          <span id="feed-paused" class="feed-note" hidden></span>
+          <fieldset class="filters">
+            <legend class="sr-only">Show entries</legend>
+            <label><input type="checkbox" id="f-allow" checked /> Allowed</label>
+            <label><input type="checkbox" id="f-deny" checked /> Denied</label>
+            <label><input type="checkbox" id="f-info" checked /> Admin</label>
+          </fieldset>
         </div>
-        <div class="feed-body" id="feed"></div>
+        <div class="feed-body" id="feed" role="log" aria-live="off"></div>
       </section>
     </main>
 
-    <div id="toast" class="toast"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="app.js"></script>
   </body>
 </html>

@@ -15,4 +15,28 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run build
       - run: npm test
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t mcp-gateway .
+      - name: Smoke test against PostgreSQL
+        run: |
+          docker network create gw
+          docker run -d --name pg --network gw -e POSTGRES_PASSWORD=pg postgres:17-alpine
+          for i in $(seq 1 30); do docker exec pg pg_isready -U postgres && break; sleep 1; done
+          docker run -d --name gateway --network gw -p 8080:8080 \
+            -e DATABASE_URL=postgres://postgres:pg@pg:5432/postgres \
+            -e TOKEN_SIGNING_KEY=ci-signing-key-ci-signing-key-000000 \
+            -e ADMIN_TOKEN=ci-admin-token-ci-admin-token \
+            mcp-gateway
+          for i in $(seq 1 30); do curl -fs localhost:8080/healthz && break; sleep 1; done
+          curl -fs -H 'authorization: Bearer ci-admin-token-ci-admin-token' localhost:8080/api/admin/audit/verify
+          curl -fs localhost:8080/dashboard/ | grep -q 'MCP Gateway'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8080/mcp)" = 401
+      - if: failure()
+        run: docker logs gateway || true

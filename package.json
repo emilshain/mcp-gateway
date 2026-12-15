@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node dist/src/index.js",
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:migrate": "tsx src/cli.ts migrate",
     "db:seed": "tsx src/cli.ts seed",
@@ -20,7 +20,14 @@
     "demo:agents": "tsx demo/agents.ts",
     "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts"
   },
-  "keywords": ["mcp", "model-context-protocol", "zero-trust", "gateway", "postgresql", "audit"],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "zero-trust",
+    "gateway",
+    "postgresql",
+    "audit"
+  ],
   "dependencies": {
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
@@ -28,10 +35,12 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "embedded-postgres": "^19.0.0-beta.20",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "zod": "^4.6.7"
   }
 }

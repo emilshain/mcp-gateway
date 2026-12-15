@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { SignJWT, jwtVerify, errors as joseErrors } from 'jose';
 import type { Config } from './config.js';
-import type { Db } from './db.js';
+import type { Db, Queryable } from './db.js';
 import { DUMMY_HASH, verifySecret } from './secrets.js';
 import { narrowScopes } from './scopes.js';
 
@@ -26,6 +26,8 @@ export interface Principal {
   scopes: string[];
   expiresAt: Date;
 }
+
+export const BAD_CREDENTIALS = 'unknown client or bad secret';
 
 export class AuthError extends Error {
   constructor(
@@ -53,7 +55,7 @@ export class TokenService {
     }>('SELECT secret_hash, allowed_scopes, max_token_ttl, enabled FROM clients WHERE id = $1', [req.clientId]);
     const client = rows[0];
     const secretOk = await verifySecret(req.clientSecret, client?.secret_hash ?? DUMMY_HASH);
-    if (!client || !secretOk) throw new AuthError('unknown client or bad secret', 'invalid_client', req.clientId);
+    if (!client || !secretOk) throw new AuthError(BAD_CREDENTIALS, 'invalid_client', req.clientId);
     if (!client.enabled) throw new AuthError('client is disabled', 'invalid_client', req.clientId);
     if (await isLockdown(this.db)) throw new AuthError('gateway is in lockdown', 'lockdown', req.clientId);
 
@@ -139,7 +141,7 @@ export class TokenService {
   }
 }
 
-export async function isLockdown(db: Db): Promise<boolean> {
+export async function isLockdown(db: Queryable): Promise<boolean> {
   const { rows } = await db.query<{ value: unknown }>("SELECT value FROM gateway_settings WHERE key = 'lockdown'");
   return rows[0]?.value === true;
 }

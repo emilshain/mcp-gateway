@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { audit, verifyChain } from './audit.js';
 import type { EventBus } from './events.js';
-import { HttpError, SECURITY_HEADERS, bearer, readJson, send, sourceIp } from './http.js';
+import { HttpError, SECURITY_HEADERS, bearer, readJsonObject, send, sourceIp } from './http.js';
 import type { GatewayDeps } from './mcp.js';
 import { SCOPE_RE } from './scopes.js';
 import { generateSecret, hashSecret, safeEqual } from './secrets.js';
@@ -71,7 +71,12 @@ export async function handleAdmin(deps: AdminDeps, req: IncomingMessage, res: Se
   const parts = url.pathname.split('/').filter(Boolean).slice(2); // after /api/admin
   const hasId = ['clients', 'tokens', 'policies', 'upstreams'].includes(parts[0] ?? '');
   const route = `${method} /${parts.map((p, i) => (hasId && i === 1 ? ':id' : p)).join('/')}`;
-  const id = parts[1] ? decodeURIComponent(parts[1]) : '';
+  let id = '';
+  try {
+    id = parts[1] ? decodeURIComponent(parts[1]) : '';
+  } catch {
+    throw new HttpError(400, 'malformed path');
+  }
 
   const record = (eventType: string, reason: string, extra: { clientId?: string; upstreamId?: string } = {}) =>
     audit(db, {
@@ -92,8 +97,12 @@ export async function handleAdmin(deps: AdminDeps, req: IncomingMessage, res: Se
       return send(res, 200, await snapshot(deps));
 
     case 'GET /audit': {
-      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100), 1), 1000);
+      const limitRaw = url.searchParams.get('limit') ?? '100';
       const before = url.searchParams.get('before');
+      if (!/^\d+$/.test(limitRaw) || (before !== null && !/^\d+$/.test(before))) {
+        throw new HttpError(400, 'limit and before must be positive integers');
+      }
+      const limit = Math.min(Math.max(Number(limitRaw), 1), 1000);
       const { rows } = await db.query(
         `SELECT id, ts, request_id, event_type, client_id, token_jti, upstream_id, tool, decision, reason,
                 params, latency_ms, source_ip, hash
@@ -107,7 +116,7 @@ export async function handleAdmin(deps: AdminDeps, req: IncomingMessage, res: Se
       return send(res, 200, await verifyChain(db));
 
     case 'POST /clients': {
-      const body = await readJson(req, 64 * 1024);
+      const body = await readJsonObject(req, 64 * 1024);
       const clientId = requireString(body.id, 'id', CLIENT_ID_RE);
       const name = requireString(body.name ?? clientId, 'name');
       const scopes = scopesFrom(body.allowed_scopes ?? []);
@@ -125,7 +134,7 @@ export async function handleAdmin(deps: AdminDeps, req: IncomingMessage, res: Se
     }
 
     case 'PATCH /clients/:id': {
-      const body = await readJson(req, 64 * 1024);
+      const body = await readJsonObject(req, 64 * 1024);
       const enabled = optionalBool(body.enabled, 'enabled');
       const scopes = body.allowed_scopes === undefined ? undefined : scopesFrom(body.allowed_scopes);
       const r = await db.query(
@@ -167,7 +176,7 @@ export async function handleAdmin(deps: AdminDeps, req: IncomingMessage, res: Se
     }
 
     case 'POST /policies': {
-      const body = await readJson(req, 128 * 1024);
+      const body = await readJsonObject(req, 128 * 1024);
       const p = {
         name: requireString(body.name, 'name'),
         description: typeof body.description === 'string' ? body.description : '',
@@ -192,7 +201,7 @@ export async function handleAdmin(deps: AdminDeps, req: IncomingMessage, res: Se
     }
 
     case 'PATCH /policies/:id': {
-      const body = await readJson(req, 128 * 1024);
+      const body = await readJsonObject(req, 128 * 1024);
       const enabled = optionalBool(body.enabled, 'enabled');
       const hasSchema = Object.hasOwn(body, 'param_schema');
       const schema = hasSchema ? schemaFrom(body.param_schema) : null;
@@ -216,7 +225,7 @@ export async function handleAdmin(deps: AdminDeps, req: IncomingMessage, res: Se
     }
 
     case 'POST /upstreams': {
-      const body = await readJson(req, 64 * 1024);
+      const body = await readJsonObject(req, 64 * 1024);
       const upId = requireString(body.id, 'id', UPSTREAM_ID_RE);
       const authEnv = body.auth_env ? requireString(body.auth_env, 'auth_env', /^[A-Z][A-Z0-9_]{0,63}$/) : null;
       await db.query(
@@ -231,7 +240,7 @@ export async function handleAdmin(deps: AdminDeps, req: IncomingMessage, res: Se
     }
 
     case 'PATCH /upstreams/:id': {
-      const body = await readJson(req, 64 * 1024);
+      const body = await readJsonObject(req, 64 * 1024);
       const enabled = optionalBool(body.enabled, 'enabled');
       const r = await db.query('UPDATE upstreams SET enabled = coalesce($2, enabled), updated_at = now() WHERE id = $1', [
         id,
@@ -254,7 +263,7 @@ export async function handleAdmin(deps: AdminDeps, req: IncomingMessage, res: Se
     }
 
     case 'POST /lockdown': {
-      const body = await readJson(req, 1024);
+      const body = await readJsonObject(req, 1024);
       const enabled = optionalBool(body.enabled, 'enabled');
       if (enabled === undefined) throw new HttpError(400, 'enabled is required');
       await db.query("UPDATE gateway_settings SET value = $1, updated_at = now() WHERE key = 'lockdown'", [

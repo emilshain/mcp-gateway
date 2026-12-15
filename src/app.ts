@@ -16,7 +16,11 @@ export async function startGateway(config: Config) {
   const server = createGatewayServer({ db, config, tokens, upstreams, events });
 
   await upstreams.discoverAll();
-  const discovery = setInterval(() => void upstreams.discoverAll(), config.discoveryIntervalMs);
+  const discovery = setInterval(() => {
+    void upstreams.discoverAll();
+    // Expired token rows are only needed briefly; the audit log keeps the history.
+    void db.query(`DELETE FROM tokens WHERE expires_at < now() - interval '1 day'`).catch(() => {});
+  }, config.discoveryIntervalMs);
   discovery.unref();
 
   await new Promise<void>((resolve) => server.listen(config.port, config.host, resolve));

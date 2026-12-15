@@ -6,7 +6,7 @@ import type { Db } from './db.js';
 import { HttpError, bearer, readBody, send, sourceIp } from './http.js';
 import { evaluateCall, loadPolicies, toolVisible } from './policy.js';
 import { exposedToolName, parseExposedToolName } from './scopes.js';
-import { AuthError, type Principal, type TokenService } from './tokens.js';
+import { AuthError, BAD_CREDENTIALS, type Principal, type TokenService } from './tokens.js';
 import { UpstreamError, type UpstreamRegistry } from './upstream.js';
 
 const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -46,9 +46,14 @@ export async function handleToken(deps: GatewayDeps, req: IncomingMessage, res: 
   if (basic) {
     const decoded = Buffer.from(basic[1]!, 'base64').toString('utf8');
     const i = decoded.indexOf(':');
+    clientId = clientSecret = undefined;
     if (i > 0) {
-      clientId = decodeURIComponent(decoded.slice(0, i));
-      clientSecret = decodeURIComponent(decoded.slice(i + 1));
+      try {
+        clientId = decodeURIComponent(decoded.slice(0, i));
+        clientSecret = decodeURIComponent(decoded.slice(i + 1));
+      } catch {
+        clientId = clientSecret = undefined;
+      }
     }
   }
 
@@ -67,12 +72,17 @@ export async function handleToken(deps: GatewayDeps, req: IncomingMessage, res: 
   if (form.grant_type !== 'client_credentials') return fail(400, 'unsupported_grant_type', 'only client_credentials is supported');
   if (!clientId || !clientSecret) return fail(401, 'invalid_client', 'client credentials are required');
 
+  if (await tooManyFailures(deps, clientId, ip)) {
+    return fail(429, 'slow_down', 'too many failed authentication attempts; try again later');
+  }
+
+  const ttl = Number.parseInt(String(form.ttl ?? ''), 10);
   try {
     const issued = await deps.tokens.issue({
       clientId,
       clientSecret,
-      scopes: (form.scope ?? '').split(/\s+/).filter(Boolean),
-      ttl: form.ttl ? Number(form.ttl) : undefined,
+      scopes: String(form.scope ?? '').split(/\s+/).filter(Boolean),
+      ttl: Number.isFinite(ttl) ? ttl : undefined,
       sourceIp: ip,
     });
     await audit(deps.db, {
@@ -95,6 +105,23 @@ export async function handleToken(deps: GatewayDeps, req: IncomingMessage, res: 
     const status = err.code === 'invalid_client' ? 401 : err.code === 'lockdown' ? 503 : 400;
     return fail(status, err.code === 'lockdown' ? 'temporarily_unavailable' : err.code, err.message);
   }
+}
+
+const FAILURE_WINDOW = '5 minutes';
+const MAX_FAILURES_PER_CLIENT_IP = 10;
+const MAX_FAILURES_PER_IP = 30;
+
+/** Brute-force guard, counted from the audit log so it holds across gateway instances. */
+async function tooManyFailures(deps: GatewayDeps, clientId: string, ip: string): Promise<boolean> {
+  const { rows } = await deps.db.query<{ by_client: number; by_ip: number }>(
+    `SELECT count(*) FILTER (WHERE client_id = $1)::int AS by_client, count(*)::int AS by_ip
+       FROM audit_log
+      WHERE event_type = 'token.denied' AND source_ip = $2 AND reason = $3
+        AND ts > now() - $4::interval`,
+    [clientId, ip, BAD_CREDENTIALS, FAILURE_WINDOW],
+  );
+  const r = rows[0]!;
+  return r.by_client >= MAX_FAILURES_PER_CLIENT_IP || r.by_ip >= MAX_FAILURES_PER_IP;
 }
 
 function safeJson(raw: string): Record<string, string> {
@@ -143,12 +170,21 @@ export async function handleMcp(deps: GatewayDeps, req: IncomingMessage, res: Se
     if (err instanceof HttpError) throw err;
     return send(res, 400, rpcError(null, -32700, 'parse error'));
   }
+  const version = req.headers['mcp-protocol-version'];
+  if (typeof version === 'string' && !SUPPORTED_VERSIONS.includes(version)) {
+    return send(res, 400, rpcError(null, -32600, `unsupported MCP-Protocol-Version ${version}`));
+  }
   if (Array.isArray(msg)) return send(res, 400, rpcError(null, -32600, 'JSON-RPC batching is not supported'));
-  if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+  if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') {
     return send(res, 400, rpcError(null, -32600, 'invalid JSON-RPC request'));
   }
+  // Responses to server-initiated requests: the gateway sends none, so they are accepted and ignored.
+  if (msg.method === undefined && msg.id !== undefined && ('result' in msg || 'error' in msg)) {
+    return send(res, 202, undefined);
+  }
+  if (typeof msg.method !== 'string') return send(res, 400, rpcError(null, -32600, 'invalid JSON-RPC request'));
 
-  // Notifications and client responses get no body.
+  // Notifications get no body.
   if (msg.id === undefined) return send(res, 202, undefined);
 
   const result = await dispatch(deps, principal, msg, requestId, ip);
@@ -208,10 +244,31 @@ async function callTool(deps: GatewayDeps, principal: Principal, msg: RpcRequest
   }
   const upstream = await deps.upstreams.get(parsed.upstreamId);
   const where = { upstreamId: upstream ? parsed.upstreamId : null, tool: parsed.tool };
-  const decision = await evaluateCall(deps.db, principal, upstream, parsed.tool, args);
+
+  // Decide and record atomically. A per client+tool advisory lock serialises concurrent calls,
+  // so rate-limit counts can't be raced, and the write-ahead audit row commits before the
+  // call is forwarded. If the audit insert fails, the call never reaches the upstream.
+  const conn = await deps.db.connect();
+  let decision: Awaited<ReturnType<typeof evaluateCall>>;
+  try {
+    await conn.query('BEGIN');
+    await conn.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`call|${principal.clientId}|${parsed.upstreamId}/${parsed.tool}`]);
+    decision = await evaluateCall(conn, principal, upstream, parsed.tool, args);
+    await audit(
+      conn,
+      decision.allow
+        ? { ...base, ...where, eventType: 'tool.call', decision: 'allow', reason: decision.reason }
+        : { ...base, ...where, eventType: 'tool.denied', decision: 'deny', reason: decision.reason },
+    );
+    await conn.query('COMMIT');
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    conn.release();
+  }
 
   if (!decision.allow) {
-    await audit(deps.db, { ...base, ...where, eventType: 'tool.denied', decision: 'deny', reason: decision.reason });
     // Denials are reported as tool errors so the model can see why and adapt.
     return {
       jsonrpc: '2.0',
@@ -219,9 +276,6 @@ async function callTool(deps: GatewayDeps, principal: Principal, msg: RpcRequest
       result: { isError: true, content: [{ type: 'text', text: `Gateway denied this call: ${decision.reason}` }] },
     };
   }
-
-  // Write-ahead audit: if this insert fails, the call never reaches the upstream.
-  await audit(deps.db, { ...base, ...where, eventType: 'tool.call', decision: 'allow', reason: decision.reason });
 
   const started = performance.now();
   try {

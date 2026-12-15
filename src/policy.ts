@@ -1,4 +1,4 @@
-import type { Db } from './db.js';
+import type { Queryable } from './db.js';
 import { globMatch, hasToolScope, toolRef } from './scopes.js';
 import type { Principal } from './tokens.js';
 import { isLockdown } from './tokens.js';
@@ -20,7 +20,7 @@ export type PolicyDecision =
   | { allow: true; reason: string; policyId: string; tool: ToolDef }
   | { allow: false; reason: string; policyId?: string };
 
-export async function loadPolicies(db: Db, clientId: string): Promise<PolicyRow[]> {
+export async function loadPolicies(db: Queryable, clientId: string): Promise<PolicyRow[]> {
   const { rows } = await db.query<PolicyRow>(
     `SELECT id, name, client_id, tool_pattern, effect, param_schema, rate_limit_per_min, priority
        FROM policies
@@ -45,7 +45,7 @@ export function toolVisible(policies: PolicyRow[], principal: Principal, upstrea
  * nothing is cached between calls.
  */
 export async function evaluateCall(
-  db: Db,
+  db: Queryable,
   principal: Principal,
   upstream: UpstreamRow | undefined,
   toolName: string,

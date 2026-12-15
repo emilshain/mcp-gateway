@@ -1,101 +1,21 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import EmbeddedPostgres from 'embedded-postgres';
-import { startGateway } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import { seedDemo } from '../src/seed.js';
-import { startDemoUpstreams } from '../demo/upstreams.js';
+import { ADMIN, startHarness, text, type Harness } from './harness.js';
 
-const PORT_OFFSET = 900;
-const ADMIN = 'test-admin-token-0123456789abcdef';
-
-let pg: EmbeddedPostgres;
-let dataDir: string;
-let gateway: Awaited<ReturnType<typeof startGateway>>;
-let upstreams: ReturnType<typeof startDemoUpstreams>;
-let creds: Record<string, string>;
+let h: Harness;
 let base: string;
+let gateway: Harness['gateway'];
+let token: Harness['token'];
+let rpc: Harness['rpc'];
+let call: Harness['call'];
+let admin: Harness['admin'];
 
 before(async () => {
-  dataDir = await mkdtemp(path.join(os.tmpdir(), 'mcpgw-test-'));
-  const pgPort = 55000 + Math.floor(Math.random() * 1000);
-  pg = new EmbeddedPostgres({
-    databaseDir: dataDir,
-    user: 'test',
-    password: 'test',
-    port: pgPort,
-    persistent: true,
-    onLog: () => {},
-    onError: () => {},
-  });
-  await pg.initialise();
-  await pg.start();
-  await pg.createDatabase('gw');
-  const databaseUrl = `postgres://test:test@127.0.0.1:${pgPort}/gw`;
-
-  upstreams = startDemoUpstreams(PORT_OFFSET);
-  const config: Config = {
-    port: 0,
-    host: '127.0.0.1',
-    publicUrl: 'http://localhost',
-    allowedOrigins: [],
-    databaseUrl,
-    signingKey: new TextEncoder().encode('test-signing-key-test-signing-key-0000'),
-    adminToken: ADMIN,
-    issuer: 'mcp-gateway',
-    audience: 'mcp-gateway',
-    defaultTokenTtl: 60,
-    maxBodyBytes: 64 * 1024,
-    upstreamTimeoutMs: 5000,
-    discoveryIntervalMs: 3600_000,
-  };
-  // First start runs migrations; seed, then rediscover tools.
-  gateway = await startGateway(config);
-  creds = await seedDemo(gateway.db, PORT_OFFSET);
-  await gateway.upstreams.discoverAll();
-  base = `http://127.0.0.1:${gateway.port}`;
+  h = await startHarness({ portOffset: 900 });
+  ({ base, gateway, token, rpc, call, admin } = h);
 });
 
-after(async () => {
-  await gateway?.stop();
-  for (const u of upstreams ?? []) u.server.close();
-  await pg?.stop();
-  // Windows may still hold file handles briefly after shutdown.
-  await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
-});
-
-async function token(clientId: string, scope: string, secret = creds[clientId]) {
-  const res = await fetch(`${base}/oauth/token`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: secret ?? '', scope }),
-  });
-  return { status: res.status, body: (await res.json()) as any };
-}
-
-async function rpc(bearer: string, method: string, params: unknown = {}) {
-  const res = await fetch(`${base}/mcp`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-  });
-  return { status: res.status, body: (await res.json()) as any };
-}
-
-const call = (bearer: string, name: string, args: unknown) => rpc(bearer, 'tools/call', { name, arguments: args });
-const text = (r: { body: any }) => r.body.result?.content?.[0]?.text as string;
-
-async function admin(p: string, method = 'GET', body?: unknown) {
-  const res = await fetch(`${base}/api/admin${p}`, {
-    method,
-    headers: { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  return { status: res.status, body: (await res.json()) as any };
-}
+after(() => h?.stop());
 
 describe('token service', () => {
   test('rejects bad secrets and unknown clients', async () => {

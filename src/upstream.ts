@@ -84,7 +84,12 @@ export class McpHttpClient {
     const type = res.headers.get('content-type') ?? '';
     const requestId = (body as { id?: unknown }).id;
     if (type.includes('text/event-stream')) return readSseResponse(res, requestId);
-    return (await res.json()) as JsonRpcResponse;
+    try {
+      return JSON.parse(await readCapped(res)) as JsonRpcResponse;
+    } catch (err) {
+      if (err instanceof UpstreamError) throw err;
+      throw new UpstreamError('upstream returned invalid JSON');
+    }
   }
 
   private async ensureInitialized(): Promise<void> {
@@ -139,6 +144,24 @@ export class McpHttpClient {
   }
 }
 
+// A compromised or buggy upstream must not be able to exhaust gateway memory.
+export const MAX_UPSTREAM_RESPONSE_CHARS = 8 * 1024 * 1024;
+
+async function readCapped(res: Response): Promise<string> {
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let out = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return out;
+      out += value;
+      if (out.length > MAX_UPSTREAM_RESPONSE_CHARS) throw new UpstreamError('upstream response too large');
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 async function readSseResponse(res: Response, requestId: unknown): Promise<JsonRpcResponse> {
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';
@@ -147,6 +170,7 @@ async function readSseResponse(res: Response, requestId: unknown): Promise<JsonR
       const { value, done } = await reader.read();
       if (done) break;
       buffer += value;
+      if (buffer.length > MAX_UPSTREAM_RESPONSE_CHARS) throw new UpstreamError('upstream response too large');
       let idx;
       while ((idx = buffer.search(/\r?\n\r?\n/)) >= 0) {
         const raw = buffer.slice(0, idx);
@@ -223,9 +247,9 @@ export class UpstreamRegistry {
   }
 
   async discoverAll(): Promise<void> {
-    for (const up of await this.all()) {
-      if (!up.enabled) continue;
-      await this.discover(up).catch((err) => console.warn(`[upstream] ${up.id} discovery failed: ${err.message}`));
-    }
+    const ups = (await this.all()).filter((u) => u.enabled);
+    await Promise.all(
+      ups.map((up) => this.discover(up).catch((err) => console.warn(`[upstream] ${up.id} discovery failed: ${err.message}`))),
+    );
   }
 }

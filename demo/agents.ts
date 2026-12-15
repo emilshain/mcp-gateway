@@ -56,12 +56,12 @@ const PLAYBOOK: Record<string, { scopes: string; calls: Call[] }> = {
 const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)]!;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function getToken(clientId: string, scope: string) {
+async function getToken(clientId: string, scope: string, secret = credentials[clientId]) {
   const res = await fetch(`${GATEWAY}/oauth/token`, {
     method: 'POST',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
-      authorization: `Basic ${Buffer.from(`${clientId}:${credentials[clientId]}`).toString('base64')}`,
+      authorization: `Basic ${Buffer.from(`${clientId}:${secret}`).toString('base64')}`,
     },
     body: new URLSearchParams({ grant_type: 'client_credentials', scope }),
   });
@@ -93,8 +93,9 @@ async function runAgent(clientId: string) {
       if (clientId === 'rogue-agent' && Math.random() < 0.15) {
         await rpc(`${session.token.slice(0, -4)}AAAA`, 'tools/list', {});
       } else if (clientId === 'rogue-agent' && Math.random() < 0.1) {
-        await getToken('ops-agent', 'tool:ops/*').catch(() => {});
-        await getToken(clientId, 'tool:admin/*').catch(() => {});
+        // Impersonation with a guessed secret, then a malformed scope request.
+        await getToken('ops-agent', 'tool:ops/*', 'mcs_guessed-secret').catch(() => {});
+        await getToken(clientId, 'admin:all').catch(() => {});
       } else {
         const call = pick(plan.calls);
         const r = await rpc(session.token, 'tools/call', { name: call.tool, arguments: call.args });

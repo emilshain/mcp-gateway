@@ -49,6 +49,12 @@ export async function readJson(req: IncomingMessage, limit: number): Promise<any
   }
 }
 
+export async function readJsonObject(req: IncomingMessage, limit: number): Promise<Record<string, any>> {
+  const body = await readJson(req, limit);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'body must be a JSON object');
+  return body;
+}
+
 export function bearer(req: IncomingMessage): string | undefined {
   const h = req.headers.authorization;
   if (!h) return undefined;

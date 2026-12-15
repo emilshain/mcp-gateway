@@ -1,19 +1,17 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=optional
-COPY tsconfig.json ./
+# Full install: TypeScript 7 ships its compiler as an optional platform package.
+RUN npm ci
+COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
-COPY demo ./demo
-COPY scripts ./scripts
-COPY test ./test
 RUN npm run build
 
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --omit=optional && npm cache clean --force
+RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY db ./db
 COPY dashboard ./dashboard
