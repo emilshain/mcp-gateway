@@ -7,6 +7,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 20
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,19 +32,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build image
         run: docker build -t mcp-gateway .
-      - name: Smoke test against PostgreSQL
+      - name: Smoke test against PostgreSQL and Redis
         run: |
           docker network create gw
           docker run -d --name pg --network gw -e POSTGRES_PASSWORD=pg postgres:17-alpine
+          docker run -d --name redis --network gw redis:7-alpine
           for i in $(seq 1 30); do docker exec pg pg_isready -U postgres && break; sleep 1; done
           docker run -d --name gateway --network gw -p 8080:8080 \
             -e DATABASE_URL=postgres://postgres:pg@pg:5432/postgres \
+            -e REDIS_URL=redis://redis:6379 \
             -e TOKEN_SIGNING_KEY=ci-signing-key-ci-signing-key-000000 \
             -e ADMIN_TOKEN=ci-admin-token-ci-admin-token \
             mcp-gateway
           for i in $(seq 1 30); do curl -fs localhost:8080/healthz && break; sleep 1; done
           curl -fs -H 'authorization: Bearer ci-admin-token-ci-admin-token' localhost:8080/api/admin/audit/verify
-          curl -fs localhost:8080/dashboard/ | grep -q 'MCP Gateway'
+          curl -fs -H 'authorization: Bearer ci-admin-token-ci-admin-token' localhost:8080/api/admin/state | grep -q '"kill_switch":false'
+          curl -fs localhost:8080/dashboard/ | grep -q 'blast-radius console'
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8080/mcp)" = 401
       - if: failure()
         run: docker logs gateway || true

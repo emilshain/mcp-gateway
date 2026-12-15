@@ -12,12 +12,22 @@ services:
       interval: 2s
       retries: 20
 
+  redis:
+    image: redis:7-alpine
+    ports: ['6379:6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      retries: 20
+
   gateway:
     build: .
     depends_on:
       postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
     environment:
       DATABASE_URL: postgres://gateway:gateway@postgres:5432/mcp_gateway
+      REDIS_URL: redis://redis:6379
       TOKEN_SIGNING_KEY: ${TOKEN_SIGNING_KEY:?set TOKEN_SIGNING_KEY}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
       PUBLIC_URL: http://localhost:8080
