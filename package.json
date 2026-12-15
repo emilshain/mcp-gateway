@@ -1,0 +1,37 @@
+{
+  "name": "mcp-gateway",
+  "version": "1.0.0",
+  "description": "Zero-trust gateway for Model Context Protocol servers: short-lived scoped tokens, PostgreSQL policy and hash-chained audit, parameter validation, and a live control dashboard.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node dist/src/index.js",
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:migrate": "tsx src/cli.ts migrate",
+    "db:seed": "tsx src/cli.ts seed",
+    "audit:verify": "tsx src/cli.ts verify-audit",
+    "demo": "tsx scripts/demo.ts",
+    "demo:upstreams": "tsx demo/upstreams.ts",
+    "demo:agents": "tsx demo/agents.ts",
+    "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts"
+  },
+  "keywords": ["mcp", "model-context-protocol", "zero-trust", "gateway", "postgresql", "audit"],
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "jose": "^6.3.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "embedded-postgres": "^19.0.0-beta.20",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  }
+}

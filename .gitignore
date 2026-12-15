@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.demo/
+.demo-credentials.json
+.env
+*.log
