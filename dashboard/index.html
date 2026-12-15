@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>MCP Gateway: live control for agent tool calls</title>
-    <meta name="description" content="Watch every MCP tool call pass the gateway's token, scope, schema and policy checks, and revoke, block or lock down in one click." />
+    <title>MCP Gateway: live blast-radius console</title>
+    <meta name="description" content="Watch every agent tool call cross the zero-trust gateway, see each agent's blast radius, approve risky writes in one click, and stop everything with the kill switch." />
     <meta name="theme-color" content="#0a0d12" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -20,36 +20,36 @@
     <div id="login" class="login hidden">
       <form id="login-form" class="login-card">
         <p class="brand"><span class="mark" aria-hidden="true"></span>MCP Gateway</p>
-        <p>Paste the admin token to open the control dashboard. It stays in this browser tab and is cleared when you sign out.</p>
+        <p>Paste the admin token to open the blast-radius console. It stays in this browser tab and is cleared when you sign out.</p>
         <label class="field">Admin token
           <input id="login-token" type="password" autocomplete="off" spellcheck="false" required />
         </label>
-        <button type="submit" class="btn btn--primary">Open dashboard</button>
+        <button type="submit" class="btn btn--primary">Open console</button>
         <p id="login-error" class="error" role="alert"></p>
       </form>
     </div>
 
     <header class="topbar">
       <div class="brand-row">
-        <p class="brand"><span class="mark" aria-hidden="true"></span>MCP Gateway</p>
+        <p class="brand"><span class="mark" aria-hidden="true"></span>MCP Gateway <span class="brand-sub">Blast-radius console</span></p>
         <span id="conn" class="status status--off" role="status">Offline</span>
       </div>
       <dl class="metrics" aria-label="Traffic in the last minute">
         <div class="metric"><dt>Allowed per minute</dt><dd id="m-allow">0</dd></div>
         <div class="metric metric--deny"><dt>Denied per minute</dt><dd id="m-deny">0</dd></div>
-        <div class="metric metric--warn"><dt>Errors per minute</dt><dd id="m-error">0</dd></div>
-        <div class="metric metric--info"><dt>Live tokens</dt><dd id="m-tokens">0</dd></div>
+        <div class="metric metric--info"><dt>Tokens per minute</dt><dd id="m-spend">0</dd></div>
+        <div class="metric metric--warn"><dt>Waiting for approval</dt><dd id="m-pending">0</dd></div>
       </dl>
       <div class="actions">
         <button id="pause" class="btn btn--secondary" aria-pressed="false">Pause live view</button>
         <button id="verify" class="btn btn--secondary">Verify audit log</button>
-        <button id="lockdown" class="btn btn--danger">Lock down gateway</button>
+        <button id="kill" class="btn btn--danger" aria-pressed="false">Engage kill switch</button>
         <button id="logout" class="btn btn--quiet">Sign out</button>
       </div>
     </header>
 
     <main class="layout">
-      <h1 class="sr-only">MCP Gateway control dashboard</h1>
+      <h1 class="sr-only">MCP Gateway blast-radius console</h1>
       <section class="stage" id="stage" tabindex="-1" aria-label="Gateway map">
         <svg id="wires" class="wires" aria-hidden="true">
           <defs>
@@ -60,29 +60,35 @@
           </defs>
           <g id="wire-layer"></g>
           <g id="pulse-layer"></g>
+          <g id="label-layer"></g>
         </svg>
-        <div class="column" id="col-clients"><h2 class="col-title">Clients</h2><div class="nodes" id="clients"></div></div>
+        <div class="column" id="col-agents"><h2 class="col-title">Agents</h2><div class="nodes" id="agents"></div></div>
         <div class="column column--center" id="col-gateway">
           <h2 class="col-title">Gateway</h2>
-          <div class="node gateway" id="gateway" data-select="gateway" role="button" tabindex="0" aria-label="Gateway: show policies">
+          <div class="node gateway" id="gateway" data-select="gateway" role="button" tabindex="0" aria-label="Gateway: show policy rules">
             <div class="port in" id="gw-in"></div>
             <div class="port out" id="gw-out"></div>
-            <p class="gw-title">Policy checks</p>
+            <p class="gw-title">Zero-trust checks</p>
             <p class="gw-sub" id="gw-sub">Default deny. Every call re-checked.</p>
             <ol class="pipeline" aria-label="Checks in order">
-              <li data-stage="auth">Token</li>
+              <li data-stage="token">Token</li>
               <li data-stage="scope">Scope</li>
               <li data-stage="schema">Schema</li>
               <li data-stage="policy">Policy</li>
+              <li data-stage="limits">Limits</li>
+              <li data-stage="approval">Approval <span class="stage-count" id="stage-pending" hidden></span></li>
               <li data-stage="audit">Audit</li>
             </ol>
             <p class="gw-foot" id="gw-foot"></p>
           </div>
         </div>
-        <div class="column" id="col-upstreams"><h2 class="col-title">Upstream servers</h2><div class="nodes" id="upstreams"></div></div>
+        <div class="column" id="col-upstreams"><h2 class="col-title">Tool servers</h2><div class="nodes" id="upstreams"></div></div>
       </section>
 
-      <aside class="inspector" id="inspector" aria-label="Details"></aside>
+      <aside class="inspector" aria-label="Details">
+        <section id="approvals" class="approvals" aria-labelledby="approvals-title" hidden></section>
+        <div id="inspector"></div>
+      </aside>
 
       <section class="feed" aria-labelledby="feed-title">
         <div class="feed-head">
@@ -92,6 +98,7 @@
             <legend class="sr-only">Show entries</legend>
             <label><input type="checkbox" id="f-allow" checked /> Allowed</label>
             <label><input type="checkbox" id="f-deny" checked /> Denied</label>
+            <label><input type="checkbox" id="f-pending" checked /> Approvals</label>
             <label><input type="checkbox" id="f-info" checked /> Admin</label>
           </fieldset>
         </div>
