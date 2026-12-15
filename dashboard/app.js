@@ -269,6 +269,7 @@ function updateGeometry() {
 }
 
 new ResizeObserver(() => layoutWires()).observe($('#stage'));
+$('#stage').addEventListener('scroll', () => updateGeometry(), { passive: true });
 
 // ---------- Animation ----------
 function pulse(key, { reverse = false, color = COLORS.accent, dur = 520, r = 4 } = {}) {
@@ -295,7 +296,8 @@ function hexA(hex, a) {
 }
 
 function frame(now) {
-  updateGeometry();
+  // Measuring every port is layout work; do it only while something is moving.
+  if (pulses.length || heat.size) updateGeometry();
   for (let i = pulses.length - 1; i >= 0; i--) {
     const p = pulses[i];
     const path = wires.get(p.key);
