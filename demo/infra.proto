@@ -1,0 +1,19 @@
+syntax = "proto3";
+package demo.infra;
+
+enum HostState { HOST_STATE_UNSPECIFIED = 0; RUNNING = 1; REBOOTING = 2; DECOMMISSIONED = 3; }
+
+message HostRef { string host_id = 1; }
+message ListHostsRequest { string region = 1; int32 limit = 2; }
+message Host { string host_id = 1; string region = 2; HostState state = 3; int64 uptime_seconds = 4; }
+message ListHostsResponse { repeated Host hosts = 1; }
+message RebootRequest { string host_id = 1; bool force = 2; }
+message DecommissionRequest { string host_id = 1; string reason = 2; }
+message OperationResult { string host_id = 1; string status = 2; }
+
+service Infra {
+  rpc GetHost (HostRef) returns (Host);
+  rpc ListHosts (ListHostsRequest) returns (ListHostsResponse);
+  rpc RebootHost (RebootRequest) returns (OperationResult);
+  rpc DecommissionHost (DecommissionRequest) returns (OperationResult);
+}

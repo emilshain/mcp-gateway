@@ -1,18 +1,24 @@
 import type { Db, Queryable } from './db.js';
 
-export type Decision = 'allow' | 'deny' | 'error' | 'info';
+export type Decision = 'allow' | 'deny' | 'error' | 'pending' | 'info';
+export type Stage = 'token' | 'scope' | 'schema' | 'policy' | 'limits' | 'approval' | 'upstream';
 
 export interface AuditEntry {
   requestId: string;
   eventType: string;
   decision: Decision;
   reason?: string;
-  clientId?: string | null;
+  agentId?: string | null;
   tokenJti?: string | null;
   upstreamId?: string | null;
   tool?: string | null;
+  risk?: string | null;
+  stage?: Stage | null;
   params?: unknown;
   latencyMs?: number | null;
+  tokensIn?: number | null;
+  tokensOut?: number | null;
+  approvalId?: string | null;
   sourceIp?: string | null;
 }
 
@@ -36,29 +42,33 @@ export function redact(value: unknown, depth = 0): unknown {
 
 export async function audit(db: Queryable, e: AuditEntry): Promise<void> {
   await db.query(
-    `INSERT INTO audit_log
-       (request_id, event_type, decision, reason, client_id, token_jti, upstream_id, tool, params, latency_ms, source_ip, prev_hash, hash)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, '', '')`,
+    `INSERT INTO tool_audit_log
+       (request_id, event_type, decision, reason, agent_id, token_jti, upstream_id, tool, risk, stage, params,
+        latency_ms, tokens_in, tokens_out, approval_id, source_ip, id, prev_hash, hash)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 0, '', '')`,
     [
       e.requestId,
       e.eventType,
       e.decision,
       e.reason ?? '',
-      e.clientId ?? null,
+      e.agentId ?? null,
       e.tokenJti ?? null,
       e.upstreamId ?? null,
       e.tool ?? null,
+      e.risk ?? null,
+      e.stage ?? null,
       e.params === undefined ? null : JSON.stringify(redact(e.params)),
       e.latencyMs ?? null,
+      e.tokensIn ?? null,
+      e.tokensOut ?? null,
+      e.approvalId ?? null,
       e.sourceIp ?? null,
     ],
   );
 }
 
 export async function verifyChain(db: Db) {
-  const { rows } = await db.query<{ checked: string; first_bad_id: string | null; ok: boolean }>(
-    'SELECT * FROM audit_verify_chain()',
-  );
+  const { rows } = await db.query<{ checked: string; first_bad_id: string | null; ok: boolean }>('SELECT * FROM tool_audit_verify()');
   const r = rows[0]!;
   return { checked: Number(r.checked), firstBadId: r.first_bad_id ? Number(r.first_bad_id) : null, ok: r.ok };
 }

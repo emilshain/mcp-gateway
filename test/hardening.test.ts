@@ -50,10 +50,10 @@ describe('input robustness', () => {
 
   test('admin endpoints reject bad input with 4xx', async () => {
     assert.equal((await h.admin('/policies', 'POST', undefined, 'null')).status, 400);
-    assert.equal((await h.admin('/policies', 'POST', { name: 'x', tool_pattern: 'docs/*', effect: 'allow', client_id: 'ghost' })).status, 400);
+    assert.equal((await h.admin('/policies', 'POST', { name: 'x', tool_pattern: 'docs/*', effect: 'allow', agent_id: 'ghost' })).status, 400);
     assert.equal((await h.admin('/policies/abc', 'PATCH', { enabled: true })).status, 400);
     assert.equal((await h.admin('/audit?limit=abc&before=xyz')).status, 400);
-    assert.equal((await h.admin('/clients/%E0%A4%A', 'PATCH', { enabled: true })).status, 400);
+    assert.equal((await h.admin('/agents/%E0%A4%A', 'PATCH', { enabled: true })).status, 400);
   });
 
   test('oversized MCP bodies are rejected', async () => {
@@ -115,12 +115,12 @@ describe('MCP transport compliance', () => {
     await new Promise<void>((r) => sdkUpstream.listen(0, '127.0.0.1', r));
     const port = (sdkUpstream.address() as AddressInfo).port;
 
-    const reg = await h.admin('/upstreams', 'POST', { id: 'sdk', name: 'SDK Upstream', url: `http://127.0.0.1:${port}/mcp` });
+    const reg = await h.admin('/upstreams', 'POST', { id: 'sdk', name: 'SDK Upstream', kind: 'mcp', endpoint: `http://127.0.0.1:${port}/mcp` });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
     assert.equal(reg.body.tools, 1);
 
-    const client = await h.admin('/clients', 'POST', { id: 'sdk-agent', allowed_scopes: ['tool:sdk/*'] });
-    await h.admin('/policies', 'POST', { name: 'sdk echo', client_id: 'sdk-agent', tool_pattern: 'sdk/echo', effect: 'allow' });
+    const client = await h.admin('/agents', 'POST', { id: 'sdk-agent', capabilities: ['tool:sdk/*'] });
+    await h.admin('/policies', 'POST', { name: 'sdk echo', agent_id: 'sdk-agent', tool_pattern: 'sdk/echo', effect: 'allow', approval: 'never' });
     const { body } = await h.token('sdk-agent', 'tool:sdk/*', client.body.client_secret);
     assert.equal(text(await h.call(body.access_token, 'sdk__echo', { text: 'hello' })), 'echo: hello');
     // The upstream's zod-derived schema (maxLength 20) is enforced by the gateway.
@@ -128,15 +128,15 @@ describe('MCP transport compliance', () => {
   });
 
   test('an unreachable upstream produces a JSON-RPC error and an audit entry', async () => {
-    await h.admin('/upstreams', 'POST', { id: 'dead', name: 'Dead', url: 'http://127.0.0.1:1/mcp' });
+    await h.admin('/upstreams', 'POST', { id: 'dead', name: 'Dead', kind: 'mcp', endpoint: 'http://127.0.0.1:1/mcp' });
     // Pretend discovery once succeeded so the call passes policy.
-    await h.db.query(`UPDATE upstreams SET tools = '[{"name":"ping","inputSchema":{"type":"object"}}]' WHERE id = 'dead'`);
-    const c = await h.admin('/clients', 'POST', { id: 'dead-agent', allowed_scopes: ['tool:dead/*'] });
-    await h.admin('/policies', 'POST', { name: 'dead ping', client_id: 'dead-agent', tool_pattern: 'dead/ping', effect: 'allow' });
+    await h.db.query(`INSERT INTO upstream_tools (upstream_id, name, input_schema, risk) VALUES ('dead', 'ping', '{"type":"object"}', 'read')`);
+    const c = await h.admin('/agents', 'POST', { id: 'dead-agent', capabilities: ['tool:dead/*'] });
+    await h.admin('/policies', 'POST', { name: 'dead ping', agent_id: 'dead-agent', tool_pattern: 'dead/ping', effect: 'allow' });
     const { body } = await h.token('dead-agent', 'tool:dead/*', c.body.client_secret);
     const r = await h.call(body.access_token, 'dead__ping', {});
     assert.equal(r.body.error.code, -32603);
-    const { rows } = await h.db.query(`SELECT decision FROM audit_log WHERE event_type = 'tool.result' AND upstream_id = 'dead'`);
+    const { rows } = await h.db.query(`SELECT decision FROM tool_audit_log WHERE event_type = 'tool.result' AND upstream_id = 'dead'`);
     assert.equal(rows[0].decision, 'error');
   });
 });
@@ -158,8 +158,8 @@ describe('security', () => {
   });
 
   test('rate limits hold under concurrency', async () => {
-    const c = await h.admin('/clients', 'POST', { id: 'burst-agent', allowed_scopes: ['tool:ops/run_command'] });
-    await h.admin('/policies', 'POST', { name: 'burst', client_id: 'burst-agent', tool_pattern: 'ops/run_command', effect: 'allow', rate_limit_per_min: 4 });
+    const c = await h.admin('/agents', 'POST', { id: 'burst-agent', capabilities: ['tool:ops/run_command'] });
+    await h.admin('/policies', 'POST', { name: 'burst', agent_id: 'burst-agent', tool_pattern: 'ops/run_command', effect: 'allow', rate_limit_per_min: 4, approval: 'never' });
     const { body } = await h.token('burst-agent', 'tool:ops/run_command', c.body.client_secret);
     const results = await Promise.all(Array.from({ length: 16 }, () => h.call(body.access_token, 'ops__run_command', { command: 'uptime' })));
     assert.equal(results.filter((r) => !r.body.result?.isError).length, 4);

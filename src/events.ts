@@ -2,13 +2,16 @@ import { EventEmitter } from 'node:events';
 import pg from 'pg';
 
 export interface GatewayEvent {
-  channel: 'audit' | 'config';
+  channel: 'audit' | 'config' | 'approval';
   data: unknown;
 }
 
 /**
- * Fans out Postgres NOTIFY messages (emitted by audit/config triggers) to local
- * subscribers, so every gateway instance's dashboard sees traffic from all instances.
+ * Fans out Postgres NOTIFY messages (from the audit, approval and config triggers) to local
+ * subscribers, so every gateway instance and every console sees activity from all instances.
+ *   'event'    -> GatewayEvent, for console streams
+ *   'approval' -> { id, status, ... }, for calls waiting on a human
+ *   'config'   -> table name, for caches and the kill switch
  */
 export class EventBus extends EventEmitter {
   private client: pg.Client | undefined;
@@ -17,20 +20,26 @@ export class EventBus extends EventEmitter {
 
   constructor(private readonly databaseUrl: string) {
     super();
-    this.setMaxListeners(1000);
+    this.setMaxListeners(10_000);
   }
 
   async start(): Promise<void> {
     this.stopped = false;
     const client = new pg.Client({ connectionString: this.databaseUrl });
     client.on('notification', (msg) => {
+      let data: unknown;
+      try {
+        data = JSON.parse(msg.payload ?? 'null');
+      } catch {
+        data = msg.payload;
+      }
       if (msg.channel === 'gateway_events') {
-        try {
-          this.emit('event', { channel: 'audit', data: JSON.parse(msg.payload ?? 'null') } satisfies GatewayEvent);
-        } catch {
-          /* ignore malformed payloads */
-        }
+        this.emit('event', { channel: 'audit', data } satisfies GatewayEvent);
+      } else if (msg.channel === 'gateway_approvals') {
+        this.emit('approval', data);
+        this.emit('event', { channel: 'approval', data } satisfies GatewayEvent);
       } else if (msg.channel === 'gateway_config') {
+        this.emit('config', msg.payload);
         this.emit('event', { channel: 'config', data: { table: msg.payload } } satisfies GatewayEvent);
       }
     });
@@ -41,6 +50,7 @@ export class EventBus extends EventEmitter {
     client.on('end', () => this.scheduleReconnect());
     await client.connect();
     await client.query('LISTEN gateway_events');
+    await client.query('LISTEN gateway_approvals');
     await client.query('LISTEN gateway_config');
     this.client = client;
   }

@@ -40,6 +40,12 @@ export async function migrate(db: Db): Promise<string[]> {
     const done = new Set(
       (await client.query<{ name: string }>('SELECT name FROM schema_migrations')).rows.map((r) => r.name),
     );
+    if (done.has('001_init.sql')) {
+      throw new Error(
+        'This database was created by a pre-release schema (001_init.sql) that has been replaced. ' +
+          'Create a fresh database for this version; there is no in-place upgrade.',
+      );
+    }
     const files = (await readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort();
     const applied: string[] = [];
     for (const file of files) {

@@ -26,6 +26,11 @@ export interface Config {
   discoveryIntervalMs: number;
   allowedOrigins: string[];
   publicUrl: string;
+  redisUrl: string;
+  redisPrefix: string;
+  approvalTimeoutMs: number;
+  loopLimit: number;
+  loopWindowMs: number;
 }
 
 export function loadConfig(): Config {
@@ -41,6 +46,11 @@ export function loadConfig(): Config {
     publicUrl: (process.env.PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/$/, ''),
     allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     databaseUrl: required('DATABASE_URL'),
+    redisUrl: required('REDIS_URL'),
+    redisPrefix: process.env.REDIS_PREFIX ?? 'mcpgw',
+    approvalTimeoutMs: int('APPROVAL_TIMEOUT_MS', 120_000),
+    loopLimit: int('LOOP_LIMIT', 5),
+    loopWindowMs: int('LOOP_WINDOW_MS', 60_000),
     signingKey: new TextEncoder().encode(signingKey),
     adminToken,
     issuer: process.env.TOKEN_ISSUER ?? 'mcp-gateway',
